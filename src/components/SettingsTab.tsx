@@ -44,6 +44,7 @@ import {
   encryptVaultBackup,
   isEncryptedBackupText,
 } from '../utils/backupCrypto';
+import { createPinVerifier } from '../utils/pinSecurity';
 import { buildVaultCsv } from '../utils/csvExport';
 import { measureVaultStorageFootprint } from '../utils/attachmentStorage';
 import { exportOrShareTextFile } from '../utils/fileShare';
@@ -80,7 +81,7 @@ export function SettingsTab({
 }: SettingsTabProps) {
   const { isInstalled, isNativeApp } = usePWAInstall();
   const [copiedPrivacyUrl, setCopiedPrivacyUrl] = useState(false);
-  const [pinInput, setPinInput] = useState(settings.pinCode || '');
+  const [pinInput, setPinInput] = useState('');
   const [backupPassword, setBackupPassword] = useState('');
   const [pendingEncryptedRaw, setPendingEncryptedRaw] = useState<string | null>(null);
   const [decryptPassword, setDecryptPassword] = useState('');
@@ -123,7 +124,7 @@ export function SettingsTab({
     const payload = {
       exportedAt: new Date().toISOString(),
       app: 'VaultKeep',
-      settings,
+      settings: { ...settings, pinCode: undefined, biometricEnabled: false },
       items,
     };
     const filename = `vaultkeep-backup-${todayISO()}.json`;
@@ -161,7 +162,7 @@ export function SettingsTab({
       const payload = {
         exportedAt: new Date().toISOString(),
         app: 'VaultKeep',
-        settings,
+        settings: { ...settings, pinCode: undefined, biometricEnabled: false },
         items,
       };
       const encrypted = await encryptVaultBackup(payload, backupPassword.trim());
@@ -861,7 +862,13 @@ export function SettingsTab({
               <button
                 type="button"
                 disabled={pinInput.length !== 4}
-                onClick={() => onUpdateSettings({ pinCode: pinInput })}
+                onClick={async () => {
+                  try {
+                    const verifier = await createPinVerifier(pinInput);
+                    onUpdateSettings({ pinCode: verifier });
+                    setPinInput('');
+                  } catch { setBackupNotice({ type: 'err', message: 'Unable to secure PIN. Please retry.' }); }
+                }}
                 className="min-h-[40px] px-3.5 rounded-xl bg-[#0F766E] text-white text-xs font-semibold disabled:opacity-40"
               >
                 Save PIN
