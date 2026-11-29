@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   BarChart3,
   Lock,
@@ -43,6 +43,7 @@ import {
   dehydrateItemsToIndexedDb,
   hydrateItemsFromIndexedDb,
 } from './utils/attachmentStorage';
+import { nativeVault, loadSecureVault, saveSecureVault } from './utils/secureVault';
 import type {
   ActiveTab,
   ClaimInfo,
@@ -91,8 +92,32 @@ function loadInitialSettings(): VaultSettings {
 }
 
 export default function App() {
-  const [items, setItems] = useState<VaultItem[]>(loadInitialItems);
-  const [settings, setSettings] = useState<VaultSettings>(loadInitialSettings);
+  const [initial, setInitial] = useState<{items: VaultItem[]; settings: VaultSettings} | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!nativeVault) return;
+    let active = true;
+    void loadSecureVault({items: createSampleItems(), settings: DEFAULT_SETTINGS})
+      .then(snapshot => { if (active) setInitial(snapshot); })
+      .catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, []);
+  if (nativeVault && !initial && window.location.pathname !== '/privacy') {
+    return <main className="min-h-screen flex flex-col items-center justify-center p-6 text-center bg-[#F8FAFC]">
+      <h1 className="font-bold text-lg">VaultKeep</h1>
+      <p role="status" className="text-sm mt-3">{failed ? 'Unable to open your secure vault. Existing data has not been reset. Restart the app to retry.' : 'Opening your secure vault…'}</p>
+      {failed && <button className="mt-4 rounded-xl bg-[#0F766E] text-white px-4 py-2" onClick={() => window.location.reload()}>Retry</button>}
+    </main>;
+  }
+  if (nativeVault && !initial) return <PrivacyPolicyModal open={true} standalonePage={true} onClose={() => { window.location.href = '/'; }} />;
+  return <VaultApp initial={initial} />;
+}
+
+function VaultApp({initial}: {initial: {items: VaultItem[]; settings: VaultSettings} | null}) {
+  const [items, setItems] = useState<VaultItem[]>(() => initial ? rollForwardExpiredRenewals(initial.items).items : loadInitialItems());
+  const [settings, setSettings] = useState<VaultSettings>(() => initial ? {...DEFAULT_SETTINGS, ...initial.settings} : loadInitialSettings());
+  const [storageError, setStorageError] = useState(false);
+  const [saveRetry, setSaveRetry] = useState(0);
   const [activeTab, setActiveTab] = useState<ActiveTab>('vault');
 
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -107,6 +132,12 @@ export default function App() {
   const [proLimitReason, setProLimitReason] = useState<string | null>(null);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [pinUnlocked, setPinUnlocked] = useState(false);
+  const unlockPin = useCallback(() => setPinUnlocked(true), []);
+  useEffect(() => {
+    const lock = () => { if (document.hidden && settings.pinCode) setPinUnlocked(false); };
+    document.addEventListener('visibilitychange', lock);
+    return () => document.removeEventListener('visibilitychange', lock);
+  }, [settings.pinCode]);
   const [isPrivacyRoute, setIsPrivacyRoute] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return window.location.pathname === '/privacy';
@@ -121,6 +152,7 @@ export default function App() {
 
   // Hydrate any IndexedDB-offloaded receipt photos/PDFs on startup
   useEffect(() => {
+    if (nativeVault) return;
     let active = true;
     void hydrateItemsFromIndexedDb(items).then((hydrated) => {
       if (!active) return;
@@ -149,6 +181,7 @@ export default function App() {
 
   // Persist items (offloading base64 blobs to IndexedDB) & settings automatically
   useEffect(() => {
+    if (nativeVault) return;
     let cancelled = false;
     void dehydrateItemsToIndexedDb(items).then((lightweight) => {
       if (cancelled) return;
@@ -165,12 +198,20 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(settings));
+      if (!nativeVault) localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(settings));
     } catch {
       // Ignore quota errors cleanly
     }
     document.documentElement.classList.toggle('dark', settings.theme === 'dark');
   }, [settings]);
+
+  useEffect(() => {
+    if (!nativeVault) return;
+    let active = true;
+    void saveSecureVault({items, settings}).then(() => { if (active) setStorageError(false); })
+      .catch(() => { if (active) setStorageError(true); });
+    return () => { active = false; };
+  }, [items, settings, saveRetry]);
 
   // Sync offline local notification reminders whenever items or notification preference change
   useEffect(() => {
@@ -839,21 +880,24 @@ export default function App() {
             }}
           />
 
+          {storageError && <div role="alert" className="absolute top-2 inset-x-2 z-[60] rounded-xl bg-rose-100 text-rose-900 p-3 text-xs">
+            Your latest changes could not be saved. Keep the app open and retry.
+            <button className="ml-2 underline font-semibold" onClick={() => setSaveRetry(n => n + 1)}>Retry</button>
+          </div>}
           <OnboardingModal
             open={
               !settings.hasCompletedOnboarding &&
-              !(settings.proTier !== 'free' && Boolean(settings.pinCode) && !pinUnlocked)
+              !(Boolean(settings.pinCode) && !pinUnlocked)
             }
             onComplete={() => handleUpdateSettings({ hasCompletedOnboarding: true })}
           />
 
-          {settings.proTier !== 'free' &&
-            Boolean(settings.pinCode) &&
+          {Boolean(settings.pinCode) &&
             !pinUnlocked && (
               <PinLockOverlay
                 expectedPin={settings.pinCode!}
                 biometricEnabled={settings.biometricEnabled}
-                onUnlock={() => setPinUnlocked(true)}
+                onUnlock={unlockPin}
               />
             )}
         </div>
