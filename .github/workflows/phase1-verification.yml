@@ -1,0 +1,51 @@
+name: VaultKeep Phase 1 verification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vaultkeep-phase1-verification
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+      - name: Type checking
+        run: npm run lint
+      - name: Security and regression tests
+        run: npm test
+      - name: Build and sync Android
+        run: npm run android:sync
+      - name: Build debug APK and Android unit tests
+        working-directory: android
+        run: bash ./gradlew --no-daemon testDebugUnitTest assembleDebug
+      - name: Upload verified build
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaultkeep-phase1-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retain resolved dependency lockfile
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaultkeep-dependency-lock
+          path: package-lock.json
+          if-no-files-found: warn
+          retention-days: 7
