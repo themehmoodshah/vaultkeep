@@ -23,7 +23,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Set up Java 21
         uses: actions/setup-java@v4
@@ -31,8 +30,14 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Install npm dependencies
         run: npm install --legacy-peer-deps
+
+      - name: Run TypeScript check and tests
+        run: npm run lint && npm test
 
       - name: Build web bundle & sync Capacitor Android
         env:
@@ -42,7 +47,7 @@ jobs:
 
       - name: Build debug APK (for direct phone testing)
         working-directory: android
-        run: ./gradlew assembleDebug
+        run: chmod +x gradlew && ./gradlew assembleDebug
 
       - name: Build release AAB (for Google Play Console)
         working-directory: android
