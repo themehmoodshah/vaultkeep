@@ -463,7 +463,7 @@ function VaultApp({initial}: {initial: {items: VaultItem[]; settings: VaultSetti
   ) => {
     setItems(importedItems);
     if (importedSettings) {
-      setSettings((prev) => ({ ...prev, ...importedSettings }));
+      setSettings((prev) => ({ ...prev, ...importedSettings, pinCode: prev.pinCode, biometricEnabled: prev.biometricEnabled, proTier: prev.proTier }));
     }
     showToast(`Imported ${importedItems.length} vault items`);
   };
