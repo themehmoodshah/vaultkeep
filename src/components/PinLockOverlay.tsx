@@ -5,6 +5,8 @@ import {
   verifyBiometricUnlock,
 } from '../services/biometrics';
 
+import { verifyPin } from '../utils/pinSecurity';
+
 const ATTEMPT_KEY = 'vaultkeep_pin_attempts_v1';
 
 function readAttempts(): { failures: number; until: number } {
@@ -73,14 +75,14 @@ export function PinLockOverlay({
     };
   }, [biometricEnabled, onUnlock]);
 
-  const handleDigit = (digit: string) => {
+  const handleDigit = async (digit: string) => {
     if (Date.now() < attempts.current.until || enteredRef.current.length >= 4) return;
     const next = enteredRef.current + digit;
     enteredRef.current = next;
     setEntered(next);
     setError(false);
     if (next.length !== 4) return;
-    if (next === expectedPin) {
+    if (await verifyPin(next, expectedPin).catch(() => false)) {
       unlock();
       return;
     }
