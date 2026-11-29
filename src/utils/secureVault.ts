@@ -2,6 +2,8 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { VaultItem, VaultSettings } from '../types';
 import { hydrateItemsFromIndexedDb, IDB_REF_PREFIX } from './attachmentStorage';
 
+import { upgradePinVerifier } from './pinSecurity';
+
 interface Snapshot { items: VaultItem[]; settings: VaultSettings }
 const bridge = registerPlugin<{
   encrypt(input: {value: string; context: string}): Promise<{value: string}>;
@@ -63,6 +65,11 @@ export async function loadSecureVault(defaults: Snapshot): Promise<Snapshot> {
   if (stored !== undefined) {
     const snapshot = parse((await bridge.decrypt({value: stored, context})).value);
     assertAttachments(snapshot.items);
+    const upgraded = await upgradePinVerifier(snapshot.settings.pinCode);
+    if (upgraded !== snapshot.settings.pinCode) {
+      snapshot.settings.pinCode = upgraded;
+      await write(snapshot);
+    }
     await cleanLegacy();
     return snapshot;
   }
@@ -72,6 +79,7 @@ export async function loadSecureVault(defaults: Snapshot): Promise<Snapshot> {
     items: rawItems === null ? defaults.items : JSON.parse(rawItems),
     settings: rawSettings === null ? defaults.settings : {...defaults.settings, hasCompletedOnboarding: true, ...JSON.parse(rawSettings)}
   }));
+  snapshot.settings.pinCode = await upgradePinVerifier(snapshot.settings.pinCode);
   snapshot.items = await hydrateItemsFromIndexedDb(snapshot.items);
   assertAttachments(snapshot.items);
   await write(snapshot);
