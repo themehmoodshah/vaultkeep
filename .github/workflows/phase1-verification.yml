@@ -19,6 +19,23 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Restore persistent development signing key
+        shell: bash
+        env:
+          VAULTKEEP_DEBUG_KEYSTORE: ${{ secrets.VAULTKEEP_DEBUG_KEYSTORE_BASE64 }}
+          VAULTKEEP_DEBUG_CERT: ${{ vars.VAULTKEEP_DEBUG_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$VAULTKEEP_DEBUG_KEYSTORE" || -z "$VAULTKEEP_DEBUG_CERT" ]]; then
+            echo "::error::Configure the persistent debug keystore secret and certificate fingerprint variable before building."
+            exit 1
+          fi
+          umask 077
+          mkdir -p "$HOME/.android"
+          printf '%s' "$VAULTKEEP_DEBUG_KEYSTORE" | base64 --decode > "$HOME/.android/debug.keystore"
+          actual=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | awk '/SHA256:/{print $2; exit}' | tr -d ':' | tr '[:lower:]' '[:upper:]')
+          expected=$(printf '%s' "$VAULTKEEP_DEBUG_CERT" | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')
+          [[ "$actual" =~ ^[0-9A-F]{64}$ && "$actual" == "$expected" ]] || { echo "::error::Development certificate fingerprint mismatch"; exit 1; }
       - name: Verify and install Android SDK
         shell: bash
         run: |
@@ -43,6 +60,15 @@ jobs:
       - name: Build debug APK and Android unit tests
         working-directory: android
         run: bash ./gradlew --no-daemon testDebugUnitTest assembleDebug
+      - name: Verify APK signing identity
+        shell: bash
+        env:
+          VAULTKEEP_DEBUG_CERT: ${{ vars.VAULTKEEP_DEBUG_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          actual=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk | awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print $2; exit}' | tr -d ':' | tr '[:lower:]' '[:upper:]')
+          expected=$(printf '%s' "$VAULTKEEP_DEBUG_CERT" | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')
+          [[ "$actual" =~ ^[0-9A-F]{64}$ && "$actual" == "$expected" ]] || { echo "::error::APK certificate fingerprint mismatch"; exit 1; }
       - name: Upload verified build
         uses: actions/upload-artifact@v5
         with:
@@ -50,6 +76,9 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
+      - name: Remove development signing key
+        if: always()
+        run: rm -f "$HOME/.android/debug.keystore"
       - name: Retain resolved dependency lockfile
         if: ${{ always() && hashFiles('package-lock.json') != '' }}
         uses: actions/upload-artifact@v5
