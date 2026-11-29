@@ -113,7 +113,8 @@ export async function decryptVaultBackup(
     const salt = base64ToBytes(envelope.salt);
     const iv = base64ToBytes(envelope.iv);
     const ciphertext = base64ToBytes(envelope.ciphertext);
-    const key = await deriveAesKey(password, salt);
+    if (salt.length !== 16 || iv.length !== 12 || ciphertext.length < 16) throw new Error('Invalid envelope');
+    const key = await deriveAesKey(password, salt, envelope.format === 'vaultkeep-encrypted-v1' ? 150000 : 600000);
 
     const decryptedBuf = await crypto.subtle.decrypt(
       { name: 'AES-GCM', iv: iv as BufferSource },
