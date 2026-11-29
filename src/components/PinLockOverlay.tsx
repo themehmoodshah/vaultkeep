@@ -1,9 +1,27 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Delete, Fingerprint, Lock } from 'lucide-react';
 import {
   isBiometricUnlockAvailable,
   verifyBiometricUnlock,
 } from '../services/biometrics';
+
+const ATTEMPT_KEY = 'vaultkeep_pin_attempts_v1';
+
+function readAttempts(): { failures: number; until: number } {
+  try {
+    const value = JSON.parse(localStorage.getItem(ATTEMPT_KEY) || '{}');
+    return {
+      failures: Number.isSafeInteger(value.failures) && value.failures >= 0 ? Math.min(value.failures, 20) : 0,
+      until: Number.isFinite(value.until) ? Math.min(value.until, Date.now() + 300000) : 0,
+    };
+  } catch {
+    return { failures: 0, until: 0 };
+  }
+}
+
+function saveAttempts(value: { failures: number; until: number }) {
+  try { localStorage.setItem(ATTEMPT_KEY, JSON.stringify(value)); } catch { /* in-memory protection remains */ }
+}
 
 interface PinLockOverlayProps {
   expectedPin: string;
@@ -16,14 +34,27 @@ export function PinLockOverlay({
   biometricEnabled = false,
   onUnlock,
 }: PinLockOverlayProps) {
+  const attempts = useRef(readAttempts());
+  const enteredRef = useRef('');
   const [entered, setEntered] = useState('');
+  const [now, setNow] = useState(Date.now);
+  const remaining = Math.max(0, Math.ceil((attempts.current.until - now) / 1000));
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, []);
+  const unlock = () => {
+    attempts.current = { failures: 0, until: 0 };
+    saveAttempts(attempts.current);
+    onUnlock();
+  };
   const [error, setError] = useState(false);
   const [biometricAvailable, setBiometricAvailable] = useState(false);
 
   const triggerBiometric = async () => {
     const ok = await verifyBiometricUnlock();
     if (ok) {
-      onUnlock();
+      unlock();
     }
   };
 
@@ -34,7 +65,7 @@ export function PinLockOverlay({
       if (!active || !available) return;
       setBiometricAvailable(true);
       void verifyBiometricUnlock().then((ok) => {
-        if (active && ok) onUnlock();
+        if (active && ok) unlock();
       });
     });
     return () => {
@@ -43,26 +74,33 @@ export function PinLockOverlay({
   }, [biometricEnabled, onUnlock]);
 
   const handleDigit = (digit: string) => {
-    if (entered.length >= 4) return;
-    const next = entered + digit;
+    if (Date.now() < attempts.current.until || enteredRef.current.length >= 4) return;
+    const next = enteredRef.current + digit;
+    enteredRef.current = next;
     setEntered(next);
     setError(false);
-
-    if (next.length === 4) {
-      if (next === expectedPin) {
-        onUnlock();
-      } else {
-        setError(true);
-        setTimeout(() => {
-          setEntered('');
-        }, 420);
-      }
+    if (next.length !== 4) return;
+    if (next === expectedPin) {
+      unlock();
+      return;
     }
+    const failures = Math.min(attempts.current.failures + 1, 20);
+    const delay = failures < 5 ? 0 : Math.min(300000, 30000 * 2 ** (failures - 5));
+    attempts.current = { failures, until: Date.now() + delay };
+    saveAttempts(attempts.current);
+    setNow(Date.now());
+    setError(true);
+    setTimeout(() => {
+      enteredRef.current = '';
+      setEntered('');
+    }, 420);
   };
 
   const handleBackspace = () => {
+    if (enteredRef.current.length >= 4 || Date.now() < attempts.current.until) return;
     setError(false);
-    setEntered((prev) => prev.slice(0, -1));
+    enteredRef.current = enteredRef.current.slice(0, -1);
+    setEntered(enteredRef.current);
   };
 
   return (
@@ -81,7 +119,9 @@ export function PinLockOverlay({
             VaultKeep Locked
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {error
+            {remaining > 0
+              ? 'Too many attempts. Try again in ' + remaining + ' seconds.'
+              : error
               ? 'Incorrect PIN. Please try again.'
               : biometricAvailable
               ? 'Use biometrics or enter your 4-digit PIN'
@@ -114,6 +154,7 @@ export function PinLockOverlay({
             <button
               key={digit}
               type="button"
+              disabled={remaining > 0}
               onClick={() => handleDigit(digit)}
               className="h-14 rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-lg font-semibold text-slate-900 dark:text-white tabular-nums hover:bg-slate-50 dark:hover:bg-slate-800 active:scale-95 transition-all"
             >
@@ -134,6 +175,7 @@ export function PinLockOverlay({
           )}
           <button
             type="button"
+            disabled={remaining > 0}
             onClick={() => handleDigit('0')}
             className="h-14 rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-lg font-semibold text-slate-900 dark:text-white tabular-nums hover:bg-slate-50 dark:hover:bg-slate-800 active:scale-95 transition-all"
           >
