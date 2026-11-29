@@ -121,6 +121,7 @@ export function SettingsTab({
     settings.aiScanMonthKey === currentMonth ? settings.aiScansThisMonth : 0;
 
   const handleExportJson = async () => {
+    if (!window.confirm('This JSON backup is not encrypted. Anyone with the file can read your financial records and receipts. Continue?')) return;
     const payload = {
       exportedAt: new Date().toISOString(),
       app: 'VaultKeep',
@@ -150,10 +151,10 @@ export function SettingsTab({
       );
       return;
     }
-    if (backupPassword.trim().length < 4) {
+    if (backupPassword.trim().length < 12) {
       setBackupNotice({
         type: 'err',
-        message: 'Enter a backup password of at least 4 characters.',
+        message: 'Enter a backup password of at least 12 characters.',
       });
       return;
     }
@@ -637,7 +638,7 @@ export function SettingsTab({
               type="password"
               value={backupPassword}
               onChange={(e) => setBackupPassword(e.target.value)}
-              placeholder="Backup password (min 4 chars)"
+              placeholder="Backup password (min 12 chars)"
               className="flex-1 min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40"
             />
             <button
