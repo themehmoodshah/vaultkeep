@@ -1,7 +1,7 @@
 import type { VaultItem, VaultSettings } from '../types';
 
 interface EncryptedEnvelope {
-  format: 'vaultkeep-encrypted-v1';
+  format: 'vaultkeep-encrypted-v1' | 'vaultkeep-encrypted-v2';
   salt: string;
   iv: string;
   ciphertext: string;
@@ -24,7 +24,7 @@ function base64ToBytes(b64: string): Uint8Array {
   return out;
 }
 
-async function deriveAesKey(password: string, salt: Uint8Array): Promise<CryptoKey> {
+async function deriveAesKey(password: string, salt: Uint8Array, iterations: number): Promise<CryptoKey> {
   const enc = new TextEncoder();
   const baseKey = await crypto.subtle.importKey(
     'raw',
@@ -38,7 +38,7 @@ async function deriveAesKey(password: string, salt: Uint8Array): Promise<CryptoK
     {
       name: 'PBKDF2',
       salt: salt as BufferSource,
-      iterations: 150000,
+      iterations,
       hash: 'SHA-256',
     },
     baseKey,
@@ -52,8 +52,8 @@ export async function encryptVaultBackup(
   payload: unknown,
   password: string
 ): Promise<string> {
-  if (!password || password.length < 4) {
-    throw new Error('Password must be at least 4 characters.');
+  if (!password || password.length < 12) {
+    throw new Error('Password must be at least 12 characters.');
   }
   if (typeof crypto === 'undefined' || !crypto.subtle) {
     throw new Error('Web Crypto encryption is unavailable in this environment.');
@@ -61,7 +61,7 @@ export async function encryptVaultBackup(
 
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveAesKey(password, salt);
+  const key = await deriveAesKey(password, salt, 600000);
 
   const encoded = new TextEncoder().encode(JSON.stringify(payload));
   const encryptedBuf = await crypto.subtle.encrypt(
@@ -71,7 +71,7 @@ export async function encryptVaultBackup(
   );
 
   const envelope: EncryptedEnvelope = {
-    format: 'vaultkeep-encrypted-v1',
+    format: 'vaultkeep-encrypted-v2',
     salt: bytesToBase64(salt),
     iv: bytesToBase64(iv),
     ciphertext: bytesToBase64(new Uint8Array(encryptedBuf)),
@@ -83,7 +83,7 @@ export async function encryptVaultBackup(
 export function isEncryptedBackupText(rawText: string): boolean {
   try {
     const parsed = JSON.parse(rawText) as Partial<EncryptedEnvelope>;
-    return parsed?.format === 'vaultkeep-encrypted-v1';
+    return parsed?.format === 'vaultkeep-encrypted-v1' || parsed?.format === 'vaultkeep-encrypted-v2';
   } catch {
     return false;
   }
@@ -101,7 +101,7 @@ export async function decryptVaultBackup(
   }
 
   if (
-    envelope?.format !== 'vaultkeep-encrypted-v1' ||
+    (envelope?.format !== 'vaultkeep-encrypted-v1' && envelope?.format !== 'vaultkeep-encrypted-v2') ||
     !envelope.salt ||
     !envelope.iv ||
     !envelope.ciphertext
