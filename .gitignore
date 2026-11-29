@@ -8,3 +8,11 @@ coverage/
 !.env.example
 dev-dist/
 public/assets/aistudio/
+
+# Private signing material
+*.jks
+*.keystore
+*.p12
+*.keystore.b64
+*.jks.b64
+key.properties
